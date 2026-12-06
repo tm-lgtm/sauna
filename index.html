@@ -50,12 +50,13 @@
     transition: opacity .22s ease, transform .28s cubic-bezier(.22,1,.36,1); }
   .content.out-left { opacity: 0; transform: translateX(-12px); }
   .content.out-right { opacity: 0; transform: translateX(12px); }
+  .content.instant, .content.instant * { transition: none !important; }
   .heat { flex: 1; display: flex; align-items: center; justify-content: center; }
   .ring { position: relative; width: 262px; height: 262px; display: flex; align-items: center; justify-content: center; }
   .ring svg { position: absolute; inset: 0; transform: rotate(-90deg); overflow: visible; }
   .ring .track { fill: none; stroke: var(--track); stroke-width: 4.5; opacity: .65; }
-  .ring .prog { fill: none; stroke-width: 5; stroke-linecap: round; stroke-dasharray: 766.8; stroke-dashoffset: 766.8;
-    transition: stroke-dashoffset .95s cubic-bezier(.22,1,.36,1); filter: drop-shadow(0 0 4px rgba(255,138,0,.35)); }
+  .ring .prog { transition: stroke-dashoffset .95s cubic-bezier(.22,1,.36,1), opacity .3s; fill: none; stroke-width: 5; stroke-linecap: round; stroke-dasharray: 766.8; stroke-dashoffset: 766.8;
+    filter: drop-shadow(0 0 4px rgba(255,138,0,.35)); }
   .app[data-state="hot"] .ring .prog { filter: drop-shadow(0 0 10px rgba(255,138,0,.6)); }
   .readout { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 24px; }
   .temp { font-size: 96px; font-weight: 300; letter-spacing: -4px; line-height: 1; padding-left: 14px; font-variant-numeric: tabular-nums; }
@@ -467,12 +468,13 @@
     $('err').hidden = !errors[s.id]; $('err').textContent = errors[s.id] || '';
     $('prog').setAttribute('stroke', hot ? 'url(#gHot)' : 'url(#gHeat)');
     $('prog').style.strokeDashoffset = RING * (1 - progress(s));
+    $('prog').style.opacity = progress(s) > 0 ? 1 : 0;
 
     // 2. on / off
     $('toggle').setAttribute('aria-checked', on);
     if (on && x && heating(s)) {
       const off = new Date(x.at + (x.sessH * 60 + x.sessM) * 60000);
-      $('switchSub').textContent = 'On · turns itself off at ' + fmt(off, false);
+      $('switchSub').textContent = 'On · off at ' + fmt(off);
     } else $('switchSub').textContent = on ? 'On' : 'Off';
 
     // 3. ready by
@@ -495,7 +497,10 @@
     const i = saunas.findIndex(s => s.id === sel), j = saunas.findIndex(s => s.id === id);
     const c = $('content');
     c.classList.add(j > i ? 'out-left' : 'out-right');
-    setTimeout(() => { sel = id; render(); c.classList.remove('out-left', 'out-right'); }, 160);
+    setTimeout(() => {
+      c.classList.add('instant'); sel = id; render(); void c.offsetWidth;
+      c.classList.remove('instant', 'out-left', 'out-right');
+    }, 160);
   }
 
   // ---- events ----
