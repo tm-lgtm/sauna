@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sauna">
+<meta name="theme-color" content="#111111">
+<title>Sauna</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  :root {
+    --screen: #111111; --ink: #dddddd; --sub: #a8a8a8; --muted: #888888; --caption: #8a8a8a;
+    --status: #5a5a5a; --track: #555555; --card-switch: #1b1b1b; --card-ready: #242424; --chip: #2c2c2c;
+    --warm: #ffb547; --warm-text: #f3c18c; --amber: #ffce00; --ember: #ff8a00; --orange: #ff4200;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; background: var(--screen); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
+  body { display: flex; justify-content: center; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  .app { position: relative; width: 100%; max-width: 430px; min-height: 100dvh; display: flex; flex-direction: column;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); overflow: hidden; user-select: none; -webkit-user-select: none; }
+  [hidden] { display: none !important; }
+
+  /* header */
+  .header { display: flex; align-items: center; justify-content: space-between; padding: 14px 28px 6px; position: relative; z-index: 2; }
+  .tabs { display: flex; gap: 20px; }
+  .tab { min-height: 44px; display: inline-flex; align-items: flex-start; gap: 4px; padding-top: 7px;
+    font-size: 24px; letter-spacing: -1px; color: var(--status); transition: color .24s; }
+  .tab[aria-selected="true"] { color: var(--ink); }
+  .tab .dot { width: 7px; height: 7px; border-radius: 50%; margin-top: 6px; background: var(--ember); }
+  .dots { display: flex; gap: 6px; min-width: 44px; min-height: 44px; align-items: center; justify-content: flex-end; }
+  .dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--status); transition: background .24s, transform .24s; }
+  .dots span.on { background: var(--ink); transform: scale(1.15); }
+
+  /* glow */
+  .glow { position: absolute; top: 90px; left: 50%; width: 360px; height: 360px; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(circle, rgba(255,130,36,.22) 0%, rgba(255,66,0,.08) 42%, rgba(17,17,17,0) 72%);
+    transform: translateX(-50%) scale(.92); opacity: 0; transition: opacity 1.2s cubic-bezier(.22,1,.36,1), transform 1.4s cubic-bezier(.22,1,.36,1); }
+  .app[data-state="hot"] .glow { opacity: 1; transform: translateX(-50%) scale(1); animation: breathe 4.8s ease-in-out infinite; }
+  @keyframes breathe { 0%,100% { opacity: .85; transform: translateX(-50%) scale(.97); } 50% { opacity: 1; transform: translateX(-50%) scale(1.04); } }
+
+  /* content */
+  .content { flex: 1; display: flex; flex-direction: column; gap: 20px; padding: 8px 20px 20px; position: relative; z-index: 2;
+    transition: opacity .22s ease, transform .28s cubic-bezier(.22,1,.36,1); }
+  .content.out-left { opacity: 0; transform: translateX(-12px); }
+  .content.out-right { opacity: 0; transform: translateX(12px); }
+  .heat { flex: 1; display: flex; align-items: center; justify-content: center; }
+  .ring { position: relative; width: 262px; height: 262px; display: flex; align-items: center; justify-content: center; }
+  .ring svg { position: absolute; inset: 0; transform: rotate(-90deg); overflow: visible; }
+  .ring .track { fill: none; stroke: var(--track); stroke-width: 4.5; opacity: .65; }
+  .ring .prog { fill: none; stroke-width: 5; stroke-linecap: round; stroke-dasharray: 766.8; stroke-dashoffset: 766.8;
+    transition: stroke-dashoffset .95s cubic-bezier(.22,1,.36,1); filter: drop-shadow(0 0 4px rgba(255,138,0,.35)); }
+  .app[data-state="hot"] .ring .prog { filter: drop-shadow(0 0 10px rgba(255,138,0,.6)); }
+  .readout { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 24px; }
+  .temp { font-size: 96px; font-weight: 300; letter-spacing: -4px; line-height: 1; padding-left: 14px; font-variant-numeric: tabular-nums; }
+  .app[data-state="hot"] .temp { color: #fff; }
+  .status { margin-top: 10px; font-size: 15px; font-weight: 500; color: var(--sub); }
+  .app[data-state="hot"] .status, .app[data-state="heating"] .status, .app[data-state="booked"] .status { color: var(--warm-text); }
+  .err { margin-top: 6px; font-size: 13px; color: var(--warm-text); max-width: 220px; }
+
+  .controls { display: flex; flex-direction: column; gap: 14px; }
+  .card-switch { background: var(--card-switch); border-radius: 36px; padding: 22px 22px 22px 26px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .title { font-size: 23px; letter-spacing: -.6px; }
+  .subline { margin-top: 5px; font-size: 14px; color: var(--sub); }
+  .toggle { position: relative; flex-shrink: 0; width: 118px; height: 62px; border-radius: 40px; background: #000; transition: transform .12s; }
+  .toggle:active { transform: scale(.98); }
+  .toggle .lbl { position: absolute; top: 50%; transform: translateY(-50%); font-size: 13px; font-weight: 500; transition: opacity .22s; }
+  .toggle .lbl-on { left: 22px; color: var(--warm); opacity: 0; }
+  .toggle .lbl-off { right: 22px; color: var(--muted); }
+  .toggle[aria-checked="true"] .lbl-on { opacity: 1; }
+  .toggle[aria-checked="true"] .lbl-off { opacity: 0; }
+  .toggle .knob { position: absolute; top: 8px; left: 8px; width: 46px; height: 46px; border-radius: 50%; background: #fff;
+    transition: transform .42s cubic-bezier(.32,.72,0,1); }
+  .toggle[aria-checked="true"] .knob { transform: translateX(56px); }
+
+  .card-ready { background: var(--card-ready); border-radius: 34px; padding: 20px 22px 22px 24px; display: flex; flex-direction: column; gap: 14px; }
+  .ready-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .ready-head { display: flex; align-items: center; gap: 10px; font-size: 22px; letter-spacing: -.6px; color: var(--caption); }
+  .ready-dot { width: 11px; height: 11px; border-radius: 50%; background: var(--warm); opacity: .22; transform: scale(.85); transition: opacity .3s, transform .3s; }
+  .card-ready.booked .ready-dot { opacity: 1; transform: scale(1); }
+  .ready-sub { margin-top: 4px; padding-left: 21px; font-size: 14px; color: var(--sub); }
+  .card-ready.booked .ready-sub { color: var(--warm-text); }
+  .book { min-height: 44px; min-width: 84px; padding: 0 22px; border-radius: 25px; background: #000; color: #fff;
+    font-size: 14px; font-weight: 500; flex-shrink: 0; transition: transform .12s, background .18s; }
+  .book:active { transform: scale(.97); }
+  .book.chip { background: var(--chip); color: var(--ink); }
+  .time-row { display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 24px; background: var(--card-switch); }
+  .step { width: 44px; height: 44px; border-radius: 20px; background: var(--card-ready); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; transition: transform .12s; }
+  .step:active { transform: scale(.94); background: var(--chip); }
+  .time-btn { position: relative; flex: 1; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    font-size: 24px; letter-spacing: -.7px; font-variant-numeric: tabular-nums; }
+  .time-btn svg { color: var(--muted); }
+  .time-btn input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .011; font-size: 16px; border: 0; background: transparent; color: transparent; }
+
+  /* sign in + empty */
+  .center-view { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 0 28px 60px; }
+  .center-view h1 { font-size: 34px; font-weight: 400; letter-spacing: -1px; text-align: center; }
+  .center-view p { font-size: 15px; color: var(--sub); text-align: center; line-height: 1.4; margin-bottom: 10px; }
+  .field { width: 100%; height: 56px; border-radius: 28px; border: 0; background: var(--card-switch); color: var(--ink);
+    font: inherit; font-size: 17px; padding: 0 22px; outline: none; }
+  .field:focus { box-shadow: 0 0 0 1.5px var(--track); }
+  .primary { width: 100%; min-height: 56px; border-radius: 28px; background: #fff; color: #000; font-size: 17px; font-weight: 500; margin-top: 6px; }
+  .primary:disabled { opacity: .4; }
+  .form-err { font-size: 14px; color: var(--warm-text); text-align: center; }
+  .icon-ring { width: 64px; height: 64px; margin: 0 auto 6px; }
+
+  /* settings sheet */
+  .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.62); z-index: 20; display: flex; align-items: flex-end; justify-content: center;
+    opacity: 0; pointer-events: none; transition: opacity .26s; }
+  .backdrop.open { opacity: 1; pointer-events: auto; }
+  .sheet { width: 100%; max-width: 430px; background: var(--card-switch); border-radius: 32px 32px 0 0;
+    padding: 14px 22px calc(24px + env(safe-area-inset-bottom)); transform: translateY(100%); transition: transform .32s cubic-bezier(.22,1,.36,1);
+    max-height: 85dvh; overflow-y: auto; }
+  .backdrop.open .sheet { transform: none; }
+  .handle { width: 38px; height: 4px; border-radius: 4px; background: var(--track); margin: 0 auto 14px; opacity: .7; }
+  .sheet-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .sheet-head h2 { font-size: 20px; font-weight: 500; }
+  .link { min-height: 44px; padding: 0 4px; font-size: 16px; color: var(--sub); }
+  .group { background: var(--card-ready); border-radius: 22px; padding: 6px 18px; margin-top: 14px; }
+  .group h3 { font-size: 15px; font-weight: 500; color: var(--sub); margin: 10px 0 2px; }
+  .row { display: flex; align-items: center; justify-content: space-between; min-height: 52px; font-size: 17px; }
+  .stepper { display: flex; align-items: center; gap: 10px; }
+  .stepper output { min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
+  .stepper button { width: 40px; height: 36px; border-radius: 12px; background: var(--chip); font-size: 20px; }
+  .note { font-size: 13px; color: var(--muted); line-height: 1.45; margin-top: 14px; }
+  .danger { width: 100%; min-height: 52px; border-radius: 26px; background: var(--card-ready); color: #ff7b6b; font-size: 16px; margin-top: 16px; }
+
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition-duration: .01ms !important; } }
+</style>
+</head>
+<body>
+<main class="app" id="app" data-state="off">
+  <div class="glow" aria-hidden="true"></div>
+
+  <!-- signed out -->
+  <section class="center-view" id="signin" hidden>
+    <svg class="icon-ring" viewBox="0 0 64 64" aria-hidden="true">
+      <defs><linearGradient id="ig" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffce00"/><stop offset="1" stop-color="#ff4200"/></linearGradient></defs>
+      <circle cx="32" cy="32" r="26" fill="none" stroke="#555" stroke-width="5" opacity=".55"/>
+      <circle cx="32" cy="32" r="26" fill="none" stroke="url(#ig)" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="131 164" transform="rotate(-90 32 32)"/>
+    </svg>
+    <h1>Sauna</h1>
+    <p>Sign in once with the email and password you use in the Clearlight Sauna Connect app. They stay on this phone.</p>
+    <form id="signinForm" style="display:flex;flex-direction:column;gap:12px">
+      <input class="field" id="email" type="email" autocomplete="username" placeholder="Email" required>
+      <input class="field" id="password" type="password" autocomplete="current-password" placeholder="Password" required>
+      <div class="form-err" id="signinErr" hidden></div>
+      <button class="primary" id="signinBtn" type="submit">Sign in</button>
+    </form>
+  </section>
+
+  <!-- signed in -->
+  <nav class="header" id="header" hidden aria-label="Saunas">
+    <div class="tabs" id="tabs" role="tablist"></div>
+    <button class="dots" id="dots" aria-label="Settings"></button>
+  </nav>
+
+  <section class="center-view" id="empty" hidden>
+    <h1>No saunas found</h1>
+    <p>This works with saunas set up in the Clearlight Sauna Connect app. Saunas on the Clearlight “5GHz” app aren’t supported yet.</p>
+    <button class="primary" id="recheck">Check again</button>
+  </section>
+
+  <section class="content" id="content" hidden>
+    <div class="heat">
+      <div class="ring" role="status" aria-live="polite">
+        <svg viewBox="0 0 262 262" aria-hidden="true">
+          <defs>
+            <linearGradient id="gHeat" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffce00"/><stop offset="1" stop-color="#ff8a00"/></linearGradient>
+            <linearGradient id="gHot" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a00"/><stop offset="1" stop-color="#ff4200"/></linearGradient>
+          </defs>
+          <circle class="track" cx="131" cy="131" r="122"/>
+          <circle class="prog" id="prog" cx="131" cy="131" r="122" stroke="url(#gHeat)"/>
+        </svg>
+        <div class="readout">
+          <span class="temp" id="temp">––</span>
+          <span class="status" id="status">Checking…</span>
+          <span class="err" id="err" hidden></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="card-switch">
+        <div>
+          <div class="title">Sauna</div>
+          <div class="subline" id="switchSub">Off</div>
+        </div>
+        <button class="toggle" id="toggle" role="switch" aria-checked="false" aria-label="Sauna power">
+          <span class="lbl lbl-on">On</span><span class="lbl lbl-off">Off</span><span class="knob" aria-hidden="true"></span>
+        </button>
+      </div>
+
+      <div class="card-ready" id="readyCard">
+        <div class="ready-top">
+          <div>
+            <div class="ready-head"><span class="ready-dot" aria-hidden="true"></span><span>Ready by</span></div>
+            <div class="ready-sub" id="readySub">Switches on 5:10am</div>
+          </div>
+          <button class="book" id="book">Book</button>
+        </div>
+        <div class="time-row" role="group" aria-label="Ready by time">
+          <button class="step" id="minus" aria-label="15 minutes earlier">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <label class="time-btn">
+            <span id="timeLabel">6:00am</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            <input type="time" id="timeInput" step="300" aria-label="Pick any ready by time">
+          </label>
+          <button class="step" id="plus" aria-label="15 minutes later">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="backdrop" id="settings" aria-hidden="true">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="handle" aria-hidden="true"></div>
+    <div class="sheet-head"><h2 id="settingsTitle">Settings</h2><button class="link" id="settingsDone">Done</button></div>
+    <div id="settingsList"></div>
+    <p class="note">Warm-up is how long a sauna takes to get hot from cold, so “Ready by” switches on that much earlier. It then stays hot for 90 minutes. “Gets to” is the hottest it actually reaches; the ring is full there.</p>
+    <p class="note">Siri: use the Sauna Shortcuts (“Sauna on”, “Sauna off”, “Sauna ready by”, “Sauna status”).</p>
+    <button class="danger" id="signout">Sign out</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  // Clearlight's cloud (Gizwits), the same one the Clearlight Sauna Connect app uses.
+  const API = 'https://usapi.gizwits.com';
+  const APP_ID = '5c42414e51aa49cdbbe5466c27e33e40';
+  const CLEARLIGHT_PK = '4bde5ccdff4a48c0840e055204a71e1f';
+  const TARGET_F = 176;       // 80 °C, the controller's maximum
+  const HOT_MINUTES = 90;     // stays hot this long once ready
+  const DEMO = new URLSearchParams(location.search).has('demo');
+  const RING = 2 * Math.PI * 122;
+
+  // Known houses: Noosa only reaches about 60 °C (two heater bars); Manly reaches 80.
+  const HINTS = [
+    { match: 'noosa', zones: ['Australia/Brisbane', 'Australia/Lindeman'], warm: 50, hot: 60 },
+    { match: 'manly', zones: ['Australia/Sydney', 'Australia/Melbourne', 'Australia/Canberra', 'Australia/ACT', 'Australia/NSW'], warm: 30, hot: 80 },
+  ];
+  const hint = (name) => HINTS.find(h => name.toLowerCase().includes(h.match));
+
+  // ---- storage (this phone only) ----
+  const ls = {
+    get(k, d) { try { const v = localStorage.getItem('sauna.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { localStorage.setItem('sauna.' + k, JSON.stringify(v)); },
+    del(k) { localStorage.removeItem('sauna.' + k); },
+  };
+  const warmup = (s) => ls.get('warm.' + s.id, hint(s.name)?.warm ?? 40);
+  const hotC = (s) => ls.get('hot.' + s.id, hint(s.name)?.hot ?? 80);
+  const readyMins = (s) => ls.get('ready.' + s.id, 6 * 60);
+
+  // ---- state ----
+  let saunas = DEMO ? [{ id: 'demo-noosa', name: 'Noosa' }, { id: 'demo-manly', name: 'Manly' }] : ls.get('saunas', []);
+  let sel = null;
+  const statuses = {}, errors = {}, busy = new Set(), pendingOn = {};
+  const demoState = {
+    'demo-noosa': { CURRENT_TEMP: 113, SET_TEMP: 176, power_flag: 1, PRE_TIME_FLAG: 0, PRE_TIME_HOUR: 0, PRE_TIME_MINUTE: 0, SET_HOUR: 2, SET_MINUTE: 5 },
+    'demo-manly': { CURRENT_TEMP: 88, SET_TEMP: 176, power_flag: 0, PRE_TIME_FLAG: 0, PRE_TIME_HOUR: 0, PRE_TIME_MINUTE: 0, SET_HOUR: 1, SET_MINUTE: 0 },
+  };
+
+  // ---- Clearlight cloud ----
+  class ApiError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
+  async function request(method, path, body, token) {
+    const headers = { 'X-Gizwits-Application-Id': APP_ID, 'Accept': 'application/json' };
+    if (token) headers['X-Gizwits-User-token'] = token;
+    if (body) headers['Content-Type'] = 'application/json';
+    const res = await fetch(API + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    let json = {};
+    try { json = await res.json(); } catch {}
+    if (json.error_code) throw new ApiError(json.error_code, json.error_message || 'error');
+    if (!res.ok) throw new ApiError(res.status, 'HTTP ' + res.status);
+    return json;
+  }
+  async function login(email, password) {
+    const j = await request('POST', '/app/login', { username: email, password, lang: 'en' });
+    if (!j.token) throw new ApiError(-1, 'Sign-in returned no token.');
+    return j.token;
+  }
+  async function authed(method, path, body) {
+    let token = ls.get('token');
+    try {
+      if (!token) throw new ApiError(9004, 'no token');
+      return await request(method, path, body, token);
+    } catch (e) {
+      if (e.code !== 9004 && e.code !== 9006) throw e;
+      const creds = ls.get('creds');
+      if (!creds) throw new ApiError(-1, 'Please sign in again.');
+      token = await login(creds.email, creds.password);
+      ls.set('token', token);
+      return await request(method, path, body, token);
+    }
+  }
+  function friendly(e) {
+    if (e.code === 9005 || e.code === 9020) return "That Clearlight email or password didn't work.";
+    if (e instanceof TypeError) return "Can't reach Clearlight's service. Check your connection.";
+    return e.code > 0 ? `Clearlight's service said: ${e.message} (${e.code})` : e.message;
+  }
+
+  async function loadSaunas() {
+    if (DEMO) return;
+    const j = await authed('GET', '/app/bindings?show_disabled=0&limit=20&skip=0');
+    saunas = (j.devices || []).filter(d => d.product_key === CLEARLIGHT_PK)
+      .map(d => ({ id: d.did, name: (d.dev_alias || '').trim() || 'Sauna' }));
+    ls.set('saunas', saunas);
+  }
+
+  async function fetchStatus(s) {
+    const a = DEMO ? demoState[s.id] : (await authed('GET', `/app/devdata/${s.id}/latest`)).attr;
+    if (!a) throw new ApiError(-1, "The sauna hasn't reported in yet.");
+    const n = (k) => Number(a[k] ?? 0);
+    statuses[s.id] = {
+      f: n('CURRENT_TEMP'), power: n('power_flag') !== 0, booked: n('PRE_TIME_FLAG') !== 0,
+      bookH: n('PRE_TIME_HOUR'), bookM: n('PRE_TIME_MINUTE'), sessH: n('SET_HOUR'), sessM: n('SET_MINUTE'), at: Date.now(),
+    };
+  }
+
+  const FLAGS = new Set(['power_flag', 'PRE_TIME_FLAG', 'INTERNAL_LIGHT', 'EXTERNAL_LIGHT', 'UVB_FLAG']);
+  async function control(s, attrs) {
+    if (DEMO) { Object.assign(demoState[s.id], attrs); return; }
+    const out = {};
+    for (const [k, v] of Object.entries(attrs)) out[k] = FLAGS.has(k) ? !!v : v;
+    await authed('POST', `/app/control/${s.id}`, { attrs: out });
+  }
+
+  // ---- what the sauna is doing ----
+  const toC = (f) => Math.round((f - 32) * 5 / 9);
+  const st = (s) => statuses[s.id];
+  const heating = (s) => { const x = st(s); return !!x && x.power && (x.sessH > 0 || x.sessM > 0); };
+  const isOn = (s) => pendingOn[s.id] ?? heating(s);
+  const isHot = (s) => isOn(s) && !!st(s) && toC(st(s).f) >= hotC(s) - 1;
+  const isBooked = (s) => !isOn(s) && !!st(s) && st(s).booked;
+  function progress(s) {
+    if (!isOn(s) || !st(s)) return 0;
+    return Math.min(1, Math.max(.03, (toC(st(s).f) - 24) / (hotC(s) - 24)));
+  }
+  function minutesToHot(s) {
+    const x = st(s); if (!x) return null;
+    const now = toC(x.f), hot = hotC(s);
+    if (now >= hot - 1) return 0;
+    return Math.max(1, Math.round(warmup(s) * Math.min(1, Math.max(0, (hot - now) / (hot - 24)))));
+  }
+
+  // ---- times ----
+  function fmt(d, ampm = true) {
+    let h = d.getHours(), m = d.getMinutes();
+    return `${h % 12 || 12}:${String(m).padStart(2, '0')}${ampm ? (h >= 12 ? 'pm' : 'am') : ''}`;
+  }
+  function nextAt(mins) {   // next time the clock reads `mins` past midnight
+    const d = new Date(); d.setSeconds(0, 0); d.setHours(Math.floor(mins / 60), mins % 60);
+    if (d <= new Date()) d.setDate(d.getDate() + 1);
+    return d;
+  }
+  function plan(s) {
+    const ready = nextAt(readyMins(s));
+    const on = new Date(Math.max(Date.now(), ready - warmup(s) * 60000));
+    const off = new Date(+ready + HOT_MINUTES * 60000);
+    return { ready, on, off, startsNow: on - Date.now() <= 60000 };
+  }
+  const hm = (mins) => ({ h: Math.floor(mins / 60), m: mins % 60 });
+
+  // ---- actions ----
+  async function heatNow(s) {
+    const sess = hm(warmup(s) + HOT_MINUTES);
+    await control(s, { SET_TEMP: TARGET_F, SET_HOUR: sess.h, SET_MINUTE: sess.m, PRE_TIME_FLAG: 0, power_flag: 1 });
+    ls.set('lastUsed', s.id);
+  }
+  async function turnOff(s) {
+    await control(s, { power_flag: 0, PRE_TIME_FLAG: 0 });
+    ls.del('bookedReady.' + s.id);
+    ls.set('lastUsed', s.id);
+  }
+  async function book(s) {
+    const p = plan(s);
+    if (p.startsNow) {
+      const sess = hm(Math.round((p.off - Date.now()) / 60000));
+      await control(s, { SET_TEMP: TARGET_F, SET_HOUR: sess.h, SET_MINUTE: sess.m, PRE_TIME_FLAG: 0, power_flag: 1 });
+      ls.del('bookedReady.' + s.id);
+    } else {
+      const delay = Math.round((p.on - Date.now()) / 60000);
+      if (delay >= 36 * 60) throw new ApiError(-1, 'The sauna can only be booked up to 36 hours ahead.');
+      const sess = hm(Math.round((p.off - p.on) / 60000)), d = hm(delay);
+      await control(s, { SET_TEMP: TARGET_F, SET_HOUR: sess.h, SET_MINUTE: sess.m,
+                         PRE_TIME_HOUR: d.h, PRE_TIME_MINUTE: d.m, PRE_TIME_FLAG: 1 });
+      ls.set('bookedReady.' + s.id, +p.ready);
+    }
+    ls.set('lastUsed', s.id);
+  }
+  async function run(s, work) {
+    if (busy.has(s.id)) return;
+    busy.add(s.id); render();
+    try { await work(); errors[s.id] = null; await new Promise(r => setTimeout(r, 2000)); }
+    catch (e) { errors[s.id] = friendly(e); }
+    try { await fetchStatus(s); } catch {}
+    delete pendingOn[s.id];
+    busy.delete(s.id); render();
+  }
+
+  // ---- which sauna to show first ----
+  function nearest() {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return saunas.find(s => hint(s.name)?.zones.includes(tz))
+        || saunas.find(s => s.id === ls.get('lastUsed'))
+        || saunas[0];
+  }
+
+  // ---- rendering ----
+  const $ = (id) => document.getElementById(id);
+  const app = $('app');
+
+  function render() {
+    const signedIn = DEMO || !!ls.get('creds');
+    $('signin').hidden = signedIn;
+    $('header').hidden = !signedIn;
+    $('empty').hidden = !signedIn || saunas.length > 0;
+    $('content').hidden = !signedIn || saunas.length === 0;
+    if (!signedIn || saunas.length === 0) { app.dataset.state = 'off'; return; }
+    if (!sel || !saunas.some(s => s.id === sel)) sel = nearest().id;
+    const s = saunas.find(x => x.id === sel), x = st(s);
+
+    // header
+    $('tabs').innerHTML = '';
+    for (const t of saunas) {
+      const b = document.createElement('button');
+      b.className = 'tab'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', t.id === sel);
+      b.textContent = t.name;
+      const tx = st(t);
+      if (t.id !== sel && tx && (heating(t) || tx.booked)) {
+        const d = document.createElement('span'); d.className = 'dot';
+        d.style.background = heating(t) ? 'var(--ember)' : 'var(--warm)';
+        d.setAttribute('aria-label', heating(t) ? `${t.name} is on` : `${t.name} is booked`);
+        b.appendChild(d);
+      }
+      b.onclick = () => select(t.id);
+      $('tabs').appendChild(b);
+    }
+    $('dots').innerHTML = saunas.length > 1 ? saunas.map(t => `<span class="${t.id === sel ? 'on' : ''}"></span>`).join('')
+                                            : '<span class="on"></span>';
+
+    // state
+    const on = isOn(s), hot = isHot(s), booked = isBooked(s);
+    app.dataset.state = hot ? 'hot' : on ? 'heating' : booked ? 'booked' : 'off';
+
+    // 1. how hot
+    $('temp').textContent = x ? toC(x.f) + '°' : '––';
+    let status = 'Checking…';
+    if (x) {
+      if (hot) status = 'Hot · ready now';
+      else if (on) { const m = minutesToHot(s); status = m ? `Heating · hot in ${m} min` : 'Heating'; }
+      else if (booked) { const r = ls.get('bookedReady.' + s.id); status = r ? `Booked · hot by ${fmt(new Date(r))}` : 'Booked'; }
+      else status = 'Off';
+    }
+    $('status').textContent = status;
+    $('err').hidden = !errors[s.id]; $('err').textContent = errors[s.id] || '';
+    $('prog').setAttribute('stroke', hot ? 'url(#gHot)' : 'url(#gHeat)');
+    $('prog').style.strokeDashoffset = RING * (1 - progress(s));
+
+    // 2. on / off
+    $('toggle').setAttribute('aria-checked', on);
+    if (on && x && heating(s)) {
+      const off = new Date(x.at + (x.sessH * 60 + x.sessM) * 60000);
+      $('switchSub').textContent = 'On · turns itself off at ' + fmt(off, false);
+    } else $('switchSub').textContent = on ? 'On' : 'Off';
+
+    // 3. ready by
+    const p = plan(s), r = ls.get('bookedReady.' + s.id);
+    const sameTime = booked && r && new Date(r).getHours() === p.ready.getHours() && new Date(r).getMinutes() === p.ready.getMinutes();
+    $('readyCard').classList.toggle('booked', booked);
+    $('timeLabel').textContent = fmt(p.ready);
+    const mins = readyMins(s);
+    $('timeInput').value = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+    if (booked && x) {
+      const left = x.bookH * 60 + x.bookM;
+      $('readySub').textContent = 'Booked · switches on in ' + (left >= 60 ? `${Math.floor(left / 60)}h ${left % 60}m` : `${left} min`);
+    } else $('readySub').textContent = 'Switches on ' + fmt(p.on) + (p.startsNow ? ' (now)' : '');
+    $('book').textContent = busy.has(s.id) ? '…' : sameTime ? 'Cancel' : booked ? 'Rebook' : 'Book';
+    $('book').classList.toggle('chip', !!sameTime);
+  }
+
+  function select(id, dir) {
+    if (id === sel) return;
+    const i = saunas.findIndex(s => s.id === sel), j = saunas.findIndex(s => s.id === id);
+    const c = $('content');
+    c.classList.add(j > i ? 'out-left' : 'out-right');
+    setTimeout(() => { sel = id; render(); c.classList.remove('out-left', 'out-right'); }, 160);
+  }
+
+  // ---- events ----
+  const cur = () => saunas.find(s => s.id === sel);
+  $('toggle').onclick = () => {
+    const s = cur(); if (!s || busy.has(s.id)) return;
+    const turnOn = !isOn(s);
+    pendingOn[s.id] = turnOn;
+    run(s, () => turnOn ? heatNow(s) : turnOff(s));
+  };
+  $('book').onclick = () => {
+    const s = cur(); if (!s) return;
+    const label = $('book').textContent;
+    run(s, () => label === 'Cancel' ? turnOff(s) : book(s));
+  };
+  const nudge = (delta) => { const s = cur(); ls.set('ready.' + s.id, (readyMins(s) + delta + 1440) % 1440); render(); };
+  $('minus').onclick = () => nudge(-15);
+  $('plus').onclick = () => nudge(15);
+  $('timeInput').onchange = (e) => {
+    const [h, m] = (e.target.value || '').split(':').map(Number);
+    if (!isNaN(h)) { ls.set('ready.' + cur().id, h * 60 + (m || 0)); render(); }
+  };
+
+  // swipe between saunas
+  let sx = null, sy = null;
+  app.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  app.addEventListener('touchend', e => {
+    if (sx === null || saunas.length < 2) return;
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      const i = saunas.findIndex(s => s.id === sel);
+      const j = Math.min(saunas.length - 1, Math.max(0, i + (dx < 0 ? 1 : -1)));
+      select(saunas[j].id);
+    }
+    sx = sy = null;
+  }, { passive: true });
+
+  // sign in
+  $('signinForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const email = $('email').value.trim(), password = $('password').value;
+    $('signinBtn').disabled = true; $('signinBtn').textContent = 'Signing in…'; $('signinErr').hidden = true;
+    try {
+      ls.set('token', await login(email, password));
+      ls.set('creds', { email, password });
+      await loadSaunas();
+      render(); refreshAll();
+    } catch (err) {
+      $('signinErr').textContent = friendly(err); $('signinErr').hidden = false;
+    }
+    $('signinBtn').disabled = false; $('signinBtn').textContent = 'Sign in';
+  };
+  $('recheck').onclick = async () => { try { await loadSaunas(); } catch {} render(); refreshAll(); };
+
+  // settings
+  function stepperRow(label, value, unit, onStep) {
+    const row = document.createElement('div'); row.className = 'row';
+    row.innerHTML = `<span>${label}</span><span class="stepper"><button aria-label="Less">−</button><output>${value}${unit}</output><button aria-label="More">+</button></span>`;
+    const [minus, plus] = row.querySelectorAll('button'), out = row.querySelector('output');
+    minus.onclick = () => { out.textContent = onStep(-1) + unit; render(); };
+    plus.onclick = () => { out.textContent = onStep(1) + unit; render(); };
+    return row;
+  }
+  function openSettings() {
+    const list = $('settingsList'); list.innerHTML = '';
+    for (const s of saunas) {
+      const g = document.createElement('div'); g.className = 'group';
+      const h = document.createElement('h3'); h.textContent = s.name; g.appendChild(h);
+      g.appendChild(stepperRow('Warm-up', warmup(s), ' min', (d) => {
+        const v = Math.min(120, Math.max(10, warmup(s) + d * 5)); ls.set('warm.' + s.id, v); return v; }));
+      g.appendChild(stepperRow('Gets to', hotC(s), '°', (d) => {
+        const v = Math.min(80, Math.max(40, hotC(s) + d * 5)); ls.set('hot.' + s.id, v); return v; }));
+      list.appendChild(g);
+    }
+    $('settings').classList.add('open'); $('settings').setAttribute('aria-hidden', 'false');
+  }
+  const closeSettings = () => { $('settings').classList.remove('open'); $('settings').setAttribute('aria-hidden', 'true'); };
+  $('dots').onclick = openSettings;
+  $('settingsDone').onclick = closeSettings;
+  $('settings').onclick = (e) => { if (e.target === $('settings')) closeSettings(); };
+  $('signout').onclick = () => {
+    ['creds', 'token', 'saunas'].forEach(ls.del);
+    saunas = []; sel = null; closeSettings(); render();
+  };
+
+  // ---- polling ----
+  let lastList = 0;
+  async function refreshAll() {
+    if (!DEMO && !ls.get('creds')) return;
+    if (!DEMO && (saunas.length === 0 || Date.now() - lastList > 3600e3)) {
+      try { await loadSaunas(); lastList = Date.now(); } catch (e) { if (saunas.length === 0) errors.list = friendly(e); }
+    }
+    await Promise.all(saunas.map(async s => {
+      if (busy.has(s.id)) return;
+      try { await fetchStatus(s); errors[s.id] = null; } catch (e) { errors[s.id] = friendly(e); }
+    }));
+    render();
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { sel = null; refreshAll(); } });
+  setInterval(() => { if (!document.hidden) refreshAll(); }, 15000);
+
+  render();
+  refreshAll();
+})();
+</script>
+</body>
+</html>
