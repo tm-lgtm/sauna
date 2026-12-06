@@ -268,6 +268,8 @@
   let saunas = DEMO ? [{ id: 'demo-noosa', name: 'Noosa' }, { id: 'demo-manly', name: 'Manly' }] : ls.get('saunas', []);
   let sel = null;
   const statuses = {}, errors = {}, busy = new Set(), pendingOn = {};
+  let bookings = {};          // did -> { ids: [scheduler ids], on: ms } from Clearlight's cloud scheduler
+  let lastBookings = 0;
   const demoState = {
     'demo-noosa': { CURRENT_TEMP: 113, SET_TEMP: 176, power_flag: 1, PRE_TIME_FLAG: 0, PRE_TIME_HOUR: 0, PRE_TIME_MINUTE: 0, SET_HOUR: 2, SET_MINUTE: 5 },
     'demo-manly': { CURRENT_TEMP: 88, SET_TEMP: 176, power_flag: 0, PRE_TIME_FLAG: 0, PRE_TIME_HOUR: 0, PRE_TIME_MINUTE: 0, SET_HOUR: 1, SET_MINUTE: 0 },
@@ -337,13 +339,52 @@
     await authed('POST', `/app/control/${s.id}`, { attrs: out });
   }
 
+  // Bookings use Clearlight's cloud scheduler: the cloud sends "switch on" at the right minute,
+  // so it works whether or not the sauna's own delayed-start feature does.
+  const utcParts = (d) => { const i = new Date(Math.floor(+d / 60000) * 60000).toISOString(); return { date: i.slice(0, 10), time: i.slice(11, 16) }; };
+  async function loadBookings() {
+    if (DEMO) return;
+    const j = await authed('GET', '/app/scheduler?limit=100&skip=0');
+    const list = Array.isArray(j) ? j : (j.schedulers || j.objects || []);
+    const next = {}, now = Date.now();
+    for (const t of list) {
+      if ((t.repeat || 'none') !== 'none' || !t.date || !t.time) continue;
+      const at = Date.parse(`${t.date}T${t.time}:00Z`);
+      for (const task of t.task || []) {
+        const on = task.attrs && (task.attrs.power_flag === true || task.attrs.power_flag === 1);
+        if (!on || !task.did) continue;
+        const b = next[task.did] || (next[task.did] = { ids: [], on: null });
+        b.ids.push(t.id);
+        if (at > now - 60000 && (b.on === null || at < b.on)) b.on = at;
+      }
+    }
+    bookings = next; lastBookings = now;
+  }
+  async function clearBookings(s) {
+    const b = bookings[s.id];
+    if (b && !DEMO) for (const id of b.ids) { try { await authed('DELETE', `/app/scheduler/${id}`); } catch (e) { if (e.code !== 9030) throw e; } }
+    delete bookings[s.id];
+    if (st(s)?.booked) await control(s, { PRE_TIME_FLAG: 0 });   // an older on-sauna booking
+  }
+  async function schedule(s, at, attrs) {
+    if (DEMO) { bookings[s.id] = { ids: ['demo'], on: +at }; return; }
+    const out = {};
+    for (const [k, v] of Object.entries(attrs)) out[k] = FLAGS.has(k) ? !!v : v;
+    const { date, time } = utcParts(at);
+    await authed('POST', '/app/scheduler', { date, time, repeat: 'none', retry_count: 5, retry_task: 'all',
+                                            task: [{ did: s.id, product_key: CLEARLIGHT_PK, attrs: out }] });
+    await loadBookings();
+    if (!bookings[s.id]?.on) throw new ApiError(-1, "Clearlight's service didn't keep the booking. Try again, or use the switch.");
+  }
+
   // ---- what the sauna is doing ----
   const toC = (f) => Math.round((f - 32) * 5 / 9);
   const st = (s) => statuses[s.id];
   const heating = (s) => { const x = st(s); return !!x && x.power && (x.sessH > 0 || x.sessM > 0); };
   const isOn = (s) => pendingOn[s.id] ?? heating(s);
   const isHot = (s) => isOn(s) && !!st(s) && toC(st(s).f) >= hotC(s) - 1;
-  const isBooked = (s) => !isOn(s) && !!st(s) && st(s).booked;
+  const bookedOn = (s) => bookings[s.id]?.on ?? null;
+  const isBooked = (s) => !isOn(s) && (!!bookedOn(s) || (!!st(s) && st(s).booked));
   function progress(s) {
     if (!isOn(s) || !st(s)) return 0;
     return Math.min(1, Math.max(.03, (toC(st(s).f) - 24) / (hotC(s) - 24)));
@@ -380,22 +421,21 @@
     ls.set('lastUsed', s.id);
   }
   async function turnOff(s) {
+    await clearBookings(s);
     await control(s, { power_flag: 0, PRE_TIME_FLAG: 0 });
     ls.del('bookedReady.' + s.id);
     ls.set('lastUsed', s.id);
   }
   async function book(s) {
     const p = plan(s);
+    await clearBookings(s);
     if (p.startsNow) {
       const sess = hm(Math.round((p.off - Date.now()) / 60000));
       await control(s, { SET_TEMP: TARGET_F, SET_HOUR: sess.h, SET_MINUTE: sess.m, PRE_TIME_FLAG: 0, power_flag: 1 });
       ls.del('bookedReady.' + s.id);
     } else {
-      const delay = Math.round((p.on - Date.now()) / 60000);
-      if (delay >= 36 * 60) throw new ApiError(-1, 'The sauna can only be booked up to 36 hours ahead.');
-      const sess = hm(Math.round((p.off - p.on) / 60000)), d = hm(delay);
-      await control(s, { SET_TEMP: TARGET_F, SET_HOUR: sess.h, SET_MINUTE: sess.m,
-                         PRE_TIME_HOUR: d.h, PRE_TIME_MINUTE: d.m, PRE_TIME_FLAG: 1 });
+      const sess = hm(Math.round((p.off - p.on) / 60000));
+      await schedule(s, p.on, { SET_TEMP: TARGET_F, SET_HOUR: sess.h, SET_MINUTE: sess.m, PRE_TIME_FLAG: 0, power_flag: 1 });
       ls.set('bookedReady.' + s.id, +p.ready);
     }
     ls.set('lastUsed', s.id);
@@ -406,6 +446,7 @@
     try { await work(); errors[s.id] = null; await new Promise(r => setTimeout(r, 2000)); }
     catch (e) { errors[s.id] = friendly(e); }
     try { await fetchStatus(s); } catch {}
+    try { await loadBookings(); } catch {}
     delete pendingOn[s.id];
     busy.delete(s.id); render();
   }
@@ -422,6 +463,11 @@
   const $ = (id) => document.getElementById(id);
   const app = $('app');
 
+  function readyAt(s) {
+    const on = bookedOn(s), r = ls.get('bookedReady.' + s.id);
+    if (on && r && Math.abs(r - on - warmup(s) * 60000) < 6 * 3600e3 && r > on) return r;
+    return on ? on + warmup(s) * 60000 : r;
+  }
   function render() {
     const signedIn = DEMO || !!ls.get('creds');
     $('signin').hidden = signedIn;
@@ -438,8 +484,7 @@
       const b = document.createElement('button');
       b.className = 'tab'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', t.id === sel);
       b.textContent = t.name;
-      const tx = st(t);
-      if (t.id !== sel && tx && (heating(t) || tx.booked)) {
+      if (t.id !== sel && (heating(t) || isBooked(t))) {
         const d = document.createElement('span'); d.className = 'dot';
         d.style.background = heating(t) ? 'var(--ember)' : 'var(--warm)';
         d.setAttribute('aria-label', heating(t) ? `${t.name} is on` : `${t.name} is booked`);
@@ -461,7 +506,7 @@
     if (x) {
       if (hot) status = 'Hot · ready now';
       else if (on) { const m = minutesToHot(s); status = m ? `Heating · hot in ${m} min` : 'Heating'; }
-      else if (booked) { const r = ls.get('bookedReady.' + s.id); status = r ? `Booked · hot by ${fmt(new Date(r))}` : 'Booked'; }
+      else if (booked) { const r = readyAt(s); status = r ? `Booked · hot by ${fmt(new Date(r))}` : 'Booked'; }
       else status = 'Off';
     }
     $('status').textContent = status;
@@ -478,14 +523,14 @@
     } else $('switchSub').textContent = on ? 'On' : 'Off';
 
     // 3. ready by
-    const p = plan(s), r = ls.get('bookedReady.' + s.id);
+    const p = plan(s), r = readyAt(s);
     const sameTime = booked && r && new Date(r).getHours() === p.ready.getHours() && new Date(r).getMinutes() === p.ready.getMinutes();
     $('readyCard').classList.toggle('booked', booked);
     $('timeLabel').textContent = fmt(p.ready);
     const mins = readyMins(s);
     $('timeInput').value = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
-    if (booked && x) {
-      const left = x.bookH * 60 + x.bookM;
+    if (booked && (bookedOn(s) || x)) {
+      const left = bookedOn(s) ? Math.max(0, Math.round((bookedOn(s) - Date.now()) / 60000)) : x.bookH * 60 + x.bookM;
       $('readySub').textContent = 'Booked · switches on in ' + (left >= 60 ? `${Math.floor(left / 60)}h ${left % 60}m` : `${left} min`);
     } else $('readySub').textContent = 'Switches on ' + fmt(p.on) + (p.startsNow ? ' (now)' : '');
     $('book').textContent = busy.has(s.id) ? '…' : sameTime ? 'Cancel' : booked ? 'Rebook' : 'Book';
@@ -593,6 +638,7 @@
     if (!DEMO && (saunas.length === 0 || Date.now() - lastList > 3600e3)) {
       try { await loadSaunas(); lastList = Date.now(); } catch (e) { if (saunas.length === 0) errors.list = friendly(e); }
     }
+    if (Date.now() - lastBookings > 60e3) { try { await loadBookings(); } catch {} }
     await Promise.all(saunas.map(async s => {
       if (busy.has(s.id)) return;
       try { await fetchStatus(s); errors[s.id] = null; } catch (e) { errors[s.id] = friendly(e); }
